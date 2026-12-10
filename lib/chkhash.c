@@ -63,6 +63,14 @@ is_valid_hash(const char *hash)
 	if (streq(hash, "*"))
 		return true;
 
+	// DES (legacy): 13 characters from the crypt(3) alphabet
+	if (match_regex("^[./0-9A-Za-z]{13}$", hash))
+		return true;
+
+	// MD5 (legacy): $1$ + salt + $ + 22-char hash
+	if (match_regex("^\\$1\\$[^$:\n]{1,16}\\$[./A-Za-z0-9]{22}$", hash))
+		return true;
+
 	// Minimum hash length
 	if (strlen(hash) < 48)
 		return false;
@@ -84,5 +92,29 @@ is_valid_hash(const char *hash)
 		return true;
 
 	// Not a valid hash
+	return false;
+}
+
+
+/*
+ * is_legacy_hash - check if the string uses a deprecated hash method.
+ *
+ * Legacy hashes (DES, MD5) are still verified, but should be rehashed
+ * to the system default method after a successful verification.
+ */
+bool
+is_legacy_hash(const char *hash)
+{
+	// Password temporarily locked
+	hash = strprefix(hash, "!") ?: hash;
+
+	// DES: 13 characters from the crypt(3) alphabet, no '$' prefix
+	if (match_regex("^[./0-9A-Za-z]{13}$", hash))
+		return true;
+
+	// MD5-crypt
+	if (strprefix(hash, "$1$"))
+		return true;
+
 	return false;
 }

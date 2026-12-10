@@ -8,6 +8,7 @@
 
 
 bool is_valid_hash(const char *hash);
+bool is_legacy_hash(const char *hash);
 
 
 #endif

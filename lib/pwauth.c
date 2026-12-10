@@ -20,12 +20,17 @@
 #include <unistd.h>
 
 #include "agetpass.h"
+#include "chkhash.h"
 #include "defines.h"
+#include "io/syslog.h"
 #include "prototypes.h"
 #include "pwauth.h"
 #include "getdef.h"
+#include "pwio.h"
+#include "shadowio.h"
 #include "string/sprintf/stprintf.h"
 #include "string/strcmp/streq.h"
+#include "string/strcmp/strprefix.h"
 
 #ifdef SKEY
 #include <skey.h>
@@ -37,6 +42,175 @@ static const char *PROMPT = gettext_noop ("Password: ");
 #else
 static const char *PROMPT = gettext_noop ("%s's Password: ");
 #endif
+
+
+/*
+ * hash_method - name of the crypt(3) method used by a hash, for logging
+ */
+static const char *
+hash_method(const char *hash)
+{
+	hash = strprefix(hash, "!") ?: hash;
+
+	if (!strprefix(hash, "$"))
+		return "DES";
+
+	switch (hash[1])
+	{
+		case '1':
+			return "MD5";
+		case '2':
+			return "BCRYPT";
+		case '5':
+			return "SHA256";
+		case '6':
+			return "SHA512";
+		case 'y':
+			return "YESCRYPT";
+		default:
+			return "UNKNOWN";
+	}
+}
+
+
+/*
+ * rehash_legacy_password - upgrade a legacy password hash
+ *
+ *	After a successful authentication against a deprecated hash
+ *	(DES or MD5), re-encrypt the cleartext password with the system
+ *	default method and update the shadow (or passwd) database, so
+ *	that the migration happens transparently when the user logs in.
+ *	Failures are logged and never affect the authentication result.
+ */
+static void
+rehash_legacy_password(const char *user, const char *cipher, const char *clear)
+{
+	const char          *salt;
+	char                *newhash;
+	bool                ok;
+
+	if (!is_legacy_hash(cipher))
+		return;
+
+	salt = crypt_make_salt(NULL, NULL);
+	if (NULL == salt) {
+		SYSLOG(LOG_ERR,
+		       "cannot rehash password for '%s': cannot generate salt",
+		       user);
+		return;
+	}
+	if (is_legacy_hash(salt)) {
+		/* The system default method is itself legacy; nothing to gain. */
+		return;
+	}
+
+	newhash = pw_encrypt(clear, salt);
+	if (NULL == newhash) {
+		SYSLOGE(LOG_ERR, "cannot rehash password for '%s'", user);
+		return;
+	}
+
+	ok = false;
+	if (spw_file_present()) {
+		const struct spwd  *sp;
+		struct spwd        spwent;
+
+		if (spw_lock() == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': cannot lock %s",
+			       user, spw_dbname());
+			return;
+		}
+		if (spw_open(O_RDWR) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': cannot open %s",
+			       user, spw_dbname());
+			(void) spw_unlock(true);
+			return;
+		}
+		sp = spw_locate(user);
+		if (NULL == sp) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': no entry in %s",
+			       user, spw_dbname());
+		} else {
+			spwent = *sp;
+			spwent.sp_pwdp = newhash;
+			spwent.sp_lstchg = gettime() / DAY;
+			if (0 == spwent.sp_lstchg) {
+				spwent.sp_lstchg = -1;
+			}
+			if (spw_update(&spwent) == 0) {
+				SYSLOG(LOG_ERR,
+				       "cannot rehash password for '%s': cannot update %s",
+				       user, spw_dbname());
+			} else {
+				ok = true;
+			}
+		}
+		if (spw_close(true) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': failure while writing %s",
+			       user, spw_dbname());
+			ok = false;
+		}
+		if (spw_unlock(true) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': failed to unlock %s",
+			       user, spw_dbname());
+		}
+	} else {
+		const struct passwd  *pw;
+		struct passwd        pwent;
+
+		if (pw_lock() == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': cannot lock %s",
+			       user, pw_dbname());
+			return;
+		}
+		if (pw_open(O_RDWR) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': cannot open %s",
+			       user, pw_dbname());
+			(void) pw_unlock(true);
+			return;
+		}
+		pw = pw_locate(user);
+		if (NULL == pw) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': no entry in %s",
+			       user, pw_dbname());
+		} else {
+			pwent = *pw;
+			pwent.pw_passwd = newhash;
+			if (pw_update(&pwent) == 0) {
+				SYSLOG(LOG_ERR,
+				       "cannot rehash password for '%s': cannot update %s",
+				       user, pw_dbname());
+			} else {
+				ok = true;
+			}
+		}
+		if (pw_close(true) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': failure while writing %s",
+			       user, pw_dbname());
+			ok = false;
+		}
+		if (pw_unlock(true) == 0) {
+			SYSLOG(LOG_ERR,
+			       "cannot rehash password for '%s': failed to unlock %s",
+			       user, pw_dbname());
+		}
+	}
+
+	if (ok) {
+		SYSLOG(LOG_INFO,
+		       "password for '%s' rehashed from %s to the system default method",
+		       user, hash_method(cipher));
+	}
+}
 
 
 /*
@@ -125,7 +299,14 @@ pw_auth(const char *cipher, const char *user)
 	if (NULL != encrypted) {
 		retval = strcmp (encrypted, cipher);
 	} else {
+		SYSLOGE(LOG_WARN,
+		        "cannot verify password for '%s': cannot crypt with the stored hash",
+		        user);
 		retval = -1;
+	}
+
+	if (0 == retval) {
+		rehash_legacy_password(user, cipher, input);
 	}
 
 #ifdef  SKEY

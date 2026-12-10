@@ -28,6 +28,7 @@
 
 #include "alloc/malloc.h"
 #include "attr.h"
+#include "chkhash.h"
 #include "chkname.h"
 #include "defines.h"
 /*@-exitarg@*/
@@ -897,6 +898,20 @@ int main (int argc, char **argv)
 		 */
 		if (preauth_flag) {
 			goto auth_ok;
+		}
+
+		/*
+		 * Log the reason for a verification failure in advance:
+		 * a hash that is not in any known format can never be
+		 * verified.  Locked accounts are excluded (they fail
+		 * regardless of the hash format).
+		 */
+		if (   !strprefix(user_passwd, "!")
+		    && !strprefix(user_passwd, "*")
+		    && !streq(user_passwd, SHADOW_PASSWD_STRING)
+		    && !is_valid_hash(user_passwd)) {
+			SYSLOG(LOG_WARN, "malformed password hash for '%s'%s",
+			       failent_user, fromhost);
 		}
 
 		if (pw_auth(user_passwd, username) == 0) {

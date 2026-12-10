@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid80387",
+  "B": "/home/dev/feedback/uid80387",
+  "sha": "26353f1088b5afb34a6434d704298920cd008c73",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "shadow-maint",
+    "repo": "shadow",
+    "sha": "26353f1088b5afb34a6434d704298920cd008c73"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "shadow",
+    "cloneUrl": "https://github.com/RobertaWilde/shadow.git"
+  },
+  "at": "2026-12-10T23:47:45.775Z"
+}

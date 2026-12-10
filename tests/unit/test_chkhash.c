@@ -132,6 +132,46 @@ test_is_valid_hash_ok_special(MAYBE_UNUSED void ** _1)
 
 
 static void
+test_is_valid_hash_ok_legacy(MAYBE_UNUSED void ** _1)
+{
+	// DES hash: 13 characters from the crypt(3) alphabet
+	assert_true(is_valid_hash("abcdefgh12345"));
+	assert_true(is_valid_hash("AB./z09Zaq1sw"));
+
+	// MD5 hash: $1$ + salt + $ + 22 character hash
+	assert_true(is_valid_hash("$1$salt$abcdefghijklmnopqrstuv"));
+	assert_true(is_valid_hash("$1$eightchr$ABCDEFGHIJKLMNOPQRSTUV"));
+	assert_true(is_valid_hash("$1$sixteencharsaltx$abcdefghijklmnopqrstuv"));
+
+	// Locked legacy hashes
+	assert_true(is_valid_hash("!abcdefgh12345"));
+	assert_true(is_valid_hash("!$1$salt$abcdefghijklmnopqrstuv"));
+}
+
+
+static void
+test_is_legacy_hash(MAYBE_UNUSED void ** _1)
+{
+	// DES and MD5 hashes are legacy
+	assert_true(is_legacy_hash("abcdefgh12345"));
+	assert_true(is_legacy_hash("$1$salt$abcdefghijklmnopqrstuv"));
+	assert_true(is_legacy_hash("!abcdefgh12345"));
+	assert_true(is_legacy_hash("!$1$salt$abcdefghijklmnopqrstuv"));
+
+	// Modern hashes are not legacy
+	assert_false(is_legacy_hash("$y$j9T$salt$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"));
+	assert_false(is_legacy_hash("$2a$12$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ."));
+	assert_false(is_legacy_hash("$5$salt$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"));
+	assert_false(is_legacy_hash("$6$salt$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890./abcdefghijklmnopqrstuv"));
+
+	// Special values are not legacy
+	assert_false(is_legacy_hash(""));
+	assert_false(is_legacy_hash("!"));
+	assert_false(is_legacy_hash("*"));
+}
+
+
+static void
 test_is_valid_hash_edge_salt_chars(MAYBE_UNUSED void ** _1)
 {
 	// SHA-512 with backslash in salt
@@ -191,6 +231,7 @@ test_is_invalid_algorithm(MAYBE_UNUSED void ** _1)
 	assert_false(is_valid_hash("$7$salt$hash"));
 	assert_false(is_valid_hash("$2z$12$hash"));
 	assert_false(is_valid_hash("$abc$salt$hash"));
+	assert_false(is_valid_hash("$0$salt$hash"));
 }
 
 
@@ -201,6 +242,15 @@ test_is_invalid_hash_length(MAYBE_UNUSED void ** _1)
 	assert_false(is_valid_hash("$2a$12$tooshort"));
 	assert_false(is_valid_hash("$6$salt$tooshort"));
 	assert_false(is_valid_hash("$5$salt$tooshort"));
+
+	// Forged legacy hashes
+	assert_false(is_valid_hash("$1$salt$tooshort")); // MD5 hash too short
+	assert_false(is_valid_hash("$1$salt$abcdefghijklmnopqrstuvx")); // MD5 hash too long
+	assert_false(is_valid_hash("$1$$abcdefghijklmnopqrstuv")); // MD5 missing salt
+	assert_false(is_valid_hash("$1$salthash")); // MD5 missing delimiters
+	assert_false(is_valid_hash("abcdefgh1234")); // DES too short
+	assert_false(is_valid_hash("abcdefgh123456")); // DES too long
+	assert_false(is_valid_hash("abcdefgh1234!")); // DES invalid character
 }
 
 
@@ -244,6 +294,8 @@ main(void)
         cmocka_unit_test(test_is_valid_hash_ok_sha512),
         cmocka_unit_test(test_is_valid_hash_ok_sha256),
         cmocka_unit_test(test_is_valid_hash_ok_special),
+        cmocka_unit_test(test_is_valid_hash_ok_legacy),
+        cmocka_unit_test(test_is_legacy_hash),
         cmocka_unit_test(test_is_valid_hash_edge_salt_chars),
         cmocka_unit_test(test_is_valid_hash_edge_account_locks),
         cmocka_unit_test(test_is_valid_hash_turkish_locale),
